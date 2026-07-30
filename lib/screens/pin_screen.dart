@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:dio/dio.dart';
+import 'package:logging/logging.dart';
+import '../services/dio_client.dart';
+import '../services/auth_service.dart';
 import 'home_screen.dart';
 
 class PinScreen extends StatefulWidget {
@@ -11,13 +15,21 @@ class PinScreen extends StatefulWidget {
 }
 
 class _PinScreenState extends State<PinScreen> {
+  final log = Logger('PinScreen');
   String _pin = '';
-  final int _pinLength = 6;
-  final String _correctPin = '123456'; // For demo purposes
+  final int _pinLength = 5;
   bool _isError = false;
+  bool _isLoading = false;
+  late final Dio _dio;
 
+  @override
+  void initState() {
+    super.initState();
+    _dio = DioClient.createDio();
+  }
+  
   void _onNumberPress(String number) {
-    if (_pin.length < _pinLength) {
+    if (_pin.length < _pinLength && !_isLoading) {
       setState(() {
         _pin += number;
         _isError = false;
@@ -31,7 +43,7 @@ class _PinScreenState extends State<PinScreen> {
   }
 
   void _onBackspace() {
-    if (_pin.isNotEmpty) {
+    if (_pin.isNotEmpty && !_isLoading) {
       setState(() {
         _pin = _pin.substring(0, _pin.length - 1);
         _isError = false;
@@ -39,9 +51,36 @@ class _PinScreenState extends State<PinScreen> {
     }
   }
 
-  void _verifyPin() {
-    Future.delayed(const Duration(milliseconds: 300), () {
-      if (_pin == _correctPin) {
+  Future<void> _verifyPin() async {
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      final response = await _dio.post(
+        '/api/auth/sign-in',
+        data: {
+          'username': widget.phoneNumber,
+          'password': _pin,
+        },
+      );
+
+      if (!mounted) return;
+
+      if (response.statusCode == 200) {
+        log.info('Authentication successful for ${widget.phoneNumber}');
+        
+        // Extract and save token from response
+        final token = response.data['data']?['token'];
+        if (token != null) {
+          await AuthService.saveToken(token);
+          log.info('Token saved to shared preferences');
+        } else {
+          log.warning('No token found in response');
+        }
+        
+        if (!mounted) return;
+        
         // PIN is correct, navigate to home and remove all previous routes
         Navigator.pushAndRemoveUntil(
           context,
@@ -52,19 +91,110 @@ class _PinScreenState extends State<PinScreen> {
         );
       } else {
         // PIN is incorrect
+        log.warning('Authentication failed with status: ${response.data}');
         setState(() {
           _isError = true;
+          _isLoading = false;
         });
         
         // Clear PIN after delay
         Future.delayed(const Duration(milliseconds: 500), () {
+          if (mounted) {
+            setState(() {
+              _pin = '';
+              _isError = false;
+            });
+          }
+        });
+      }
+    } on DioException catch (e) {
+      // Network error or other Dio exception
+      log.severe('DioException during authentication: ${e.type}');
+      if (!mounted) return;
+      
+      setState(() {
+        _isError = true;
+        _isLoading = false;
+      });
+      
+      // Extract error message from response
+      String errorMessage = 'Connection error';
+      
+      if (e.type == DioExceptionType.connectionTimeout) {
+        errorMessage = 'Connection timeout. Please check your network.';
+      } else if (e.type == DioExceptionType.receiveTimeout) {
+        errorMessage = 'Server timeout. Please try again.';
+      } else if (e.type == DioExceptionType.connectionError) {
+        errorMessage = 'Cannot connect to server. Is it running?';
+      } else if (e.type == DioExceptionType.badResponse) {
+        // Try to extract message from response
+        if (e.response?.data is Map) {
+          errorMessage = e.response?.data['message'] ?? 'Invalid credentials';
+        } else {
+          errorMessage = 'Invalid credentials (Status: ${e.response?.statusCode})';
+        }
+      } else if (e.response != null) {
+        // Other response errors
+        if (e.response?.data is Map && e.response?.data['message'] != null) {
+          errorMessage = e.response!.data['message'];
+        } else if (e.response?.data is String) {
+          errorMessage = e.response!.data;
+        } else {
+          errorMessage = 'Authentication failed (Status: ${e.response?.statusCode})';
+        }
+      }
+      
+      log.severe('Error message shown to user: $errorMessage');
+      
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(errorMessage),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      }
+      
+      // Clear PIN after delay
+      Future.delayed(const Duration(milliseconds: 1000), () {
+        if (mounted) {
           setState(() {
             _pin = '';
             _isError = false;
           });
-        });
+        }
+      });
+    } catch (e) {
+      // Other exceptions
+      log.severe('Unexpected error during authentication: $e');
+      if (!mounted) return;
+      
+      setState(() {
+        _isError = true;
+        _isLoading = false;
+      });
+      
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Unexpected error: ${e.toString()}'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 4),
+          ),
+        );
       }
-    });
+      
+      // Clear PIN after delay
+      Future.delayed(const Duration(milliseconds: 1000), () {
+        if (mounted) {
+          setState(() {
+            _pin = '';
+            _isError = false;
+          });
+        }
+      });
+    }
   }
 
   @override
@@ -101,6 +231,22 @@ class _PinScreenState extends State<PinScreen> {
                     style: TextStyle(
                       fontSize: 16,
                       color: Colors.grey[600],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  // Change phone number link
+                  GestureDetector(
+                    onTap: () {
+                      Navigator.pop(context);
+                    },
+                    child: Text(
+                      'Change phone number',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: const Color(0xFFDC3626),
+                        decoration: TextDecoration.underline,
+                        decorationColor: const Color(0xFFDC3626),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 48),
@@ -140,18 +286,29 @@ class _PinScreenState extends State<PinScreen> {
                   ),
                   const SizedBox(height: 16),
                   
-                  // Error Message
+                  // Error Message or Loading Indicator
                   SizedBox(
-                    height: 20,
-                    child: _isError
-                        ? const Text(
-                            'Incorrect PIN. Please try again.',
-                            style: TextStyle(
-                              color: Colors.red,
-                              fontSize: 14,
+                    height: 40,
+                    child: _isLoading
+                        ? const Center(
+                            child: SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFDC3626)),
+                              ),
                             ),
                           )
-                        : null,
+                        : _isError
+                            ? const Text(
+                                'Incorrect PIN. Please try again.',
+                                style: TextStyle(
+                                  color: Colors.red,
+                                  fontSize: 14,
+                                ),
+                              )
+                            : null,
                   ),
                 ],
               ),

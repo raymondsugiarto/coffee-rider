@@ -20,24 +20,24 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  @override
+  void initState() {
+    super.initState();
+    // Reset loading state when screen loads
+    _isLoading = false;
+  }
+
   void _handleLogin() {
     if (_formKey.currentState!.validate()) {
-      setState(() => _isLoading = true);
-      
-      // Simulate API call
-      Future.delayed(const Duration(seconds: 1), () {
-        setState(() => _isLoading = false);
-        
-        // Navigate to PIN screen
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => PinScreen(
-              phoneNumber: _phoneController.text,
-            ),
+      // Navigate to PIN screen
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => PinScreen(
+            phoneNumber: _phoneController.text,
           ),
-        );
-      });
+        ),
+      );
     }
   }
 

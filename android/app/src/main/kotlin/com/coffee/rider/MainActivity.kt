@@ -1,4 +1,4 @@
-package com.example.coffee_rider
+package com.coffee.rider
 
 import io.flutter.embedding.android.FlutterActivity
 

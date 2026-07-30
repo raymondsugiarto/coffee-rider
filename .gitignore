@@ -12,6 +12,10 @@
 .swiftpm/
 migrate_working_dir/
 
+# Environment files (keep .env.example for reference)
+.env
+.env.production
+
 # IntelliJ related
 *.iml
 *.ipr
